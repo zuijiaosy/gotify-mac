@@ -1,3 +1,4 @@
+import AppKit
 import Carbon
 import Foundation
 import Testing
@@ -45,6 +46,44 @@ final class FakeHotKeyRegistrar: HotKeyRegistering {
         #expect(!KeyboardShortcutBinding(keyCode: 5, modifiers: 512).isValid)
         #expect(!KeyboardShortcutBinding(keyCode: 999, modifiers: KeyboardShortcutBinding.togglePanel.modifiers).isValid)
         #expect(KeyboardShortcutBinding.togglePanel.isValid)
+    }
+}
+
+@MainActor @Suite struct PanelShortcutTests {
+    private func key(_ keyCode: Int = kVK_ANSI_S, characters: String = "s",
+                     modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .keyDown,
+                     isRepeat: Bool = false) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                                      timestamp: 0, windowNumber: 0, context: nil,
+                                      characters: characters, charactersIgnoringModifiers: characters,
+                                      isARepeat: isRepeat, keyCode: UInt16(keyCode)))
+    }
+
+    @Test func physicalSWorksAcrossInputSourcesAndCapsLock() throws {
+        for event in try [key(), key(characters: "ㄋ"), key(characters: "S", modifiers: .capsLock)] {
+            var presses = 0
+            let handled = MenuBarController.handlePanelKeyDown(event) { presses += 1 }
+            #expect(handled)
+            #expect(presses == 1)
+        }
+    }
+
+    @Test func otherKeysAndCombinationsPassThrough() throws {
+        let modifiers: [NSEvent.ModifierFlags] = [.command, .control, .option, .shift, .function, [.control, .option]]
+        let events = try modifiers.map { try key(modifiers: $0) } + [key(kVK_ANSI_R, characters: "r"), key(type: .keyUp)]
+        for event in events {
+            let handled = MenuBarController.handlePanelKeyDown(event) { Issue.record("Unexpected mark-all-read") }
+            #expect(!handled)
+        }
+    }
+
+    @Test func holdingSOnlyMarksOnce() throws {
+        var presses = 0
+        for event in try [key(), key(isRepeat: true), key(isRepeat: true)] {
+            let handled = MenuBarController.handlePanelKeyDown(event) { presses += 1 }
+            #expect(handled)
+        }
+        #expect(presses == 1)
     }
 }
 

@@ -15,7 +15,7 @@ MVP 已实现（详见 ADR-006/007/008）：
 - **协调者**：`AppModel.swift`（@MainActor @Observable），连接状态机（checking/unconfigured/connected/reconnecting/failed）、初始 REST 加载、流生命周期、重连后 `messagesNewer` 补拉、面板选中态、已读水位线（ADR-011：`markAllRead` 推进 `config.lastReadMessageID`，身份变化时归零）。
 - **UI**：AppKit 应用生命周期持有 `MenuBarController`（ADR-015），用 `NSStatusItem` + transient `NSPopover` 承载 SwiftUI `PanelView`；鼠标与快捷键共用显示/隐藏入口，关闭时清除选中态。单栏 360 ↔ 双栏 641 两档定宽，由 popover.contentSize 控制，不再修补宿主窗口 frame。消息列表、优先级色点和详情视图继续复用；列表行只显示应用名、时间和标题，正文只在详情展示。面板与设置共用 `Views/PanelTheme.swift` 中的颜色与按钮样式。设置使用单例 `NSWindow` + SwiftUI `TabView`，手动激活并前置；通用标签包含登录自启、系统通知、面板快捷键和版本号。AppKit 编辑菜单保留输入框复制、粘贴等标准操作。
 - **全局快捷键**：`GlobalShortcuts.swift` 仅注册显示/隐藏面板（默认 Control+Option+G）。Carbon `RegisterEventHotKey` 独占注册，按下/释放状态避免长按重复触发，无需辅助功能或输入监控权限。录入时暂停注册，完成、取消、设置失焦或关闭后恢复。修改失败回退旧注册并显示错误。配置缺字段采用默认，null 或非法值禁用该快捷键。退出时注销快捷键和事件处理器。
-- **面板快捷键**：`PanelView` 的「全部已读」按钮通过 SwiftUI `.keyboardShortcut("s", modifiers: [])` 响应单键 S（ADR-017），与点击共用禁用状态和 `AppModel.markAllRead()`。面板关闭后不响应，旧配置中的 `markAllReadShortcut` 被忽略。
+- **面板快捷键**：`MenuBarController` 在弹窗显示后安装 AppKit 本地按键监听，仅处理发往当前获得键盘焦点的面板窗口的物理 S 键（ADR-017）。忽略组合键和长按重复，允许大写锁定。快捷键和「全部已读 [s]」按钮共用 `AppModel.markAllRead()`，无未读时不写配置。面板关闭或应用退出时移除监听。旧配置中的 `markAllReadShortcut` 被忽略。
 - **测试**：`Tests/GotifyMacTests/` 单元测试 + `GOTIFY_E2E=1` 门控集成测试（打真实 docker 服务端）；`scripts/test.sh` 包装 CLT 环境所需的 Testing.framework 路径；`scripts/e2e-ui-check.sh` 半自动 UI 截图验证。
 - 打包 `scripts/build-app.sh` / 一键启动 `start.sh`；本地服务端 `deploy/gotify/docker-compose.yml`（2.7.3，端口 18080）。
 

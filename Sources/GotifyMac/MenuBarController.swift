@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import SwiftUI
 import Observation
 
@@ -9,6 +10,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDelegate {
     let popover = NSPopover()
     private(set) var settingsWindow: NSWindow?
     private var shortcuts: GlobalShortcuts!
+    private var panelKeyMonitor: Any?
     private var stopped = false
 
     init(model: AppModel, registrar: any HotKeyRegistering = CarbonHotKeyRegistrar()) {
@@ -90,7 +92,34 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDelegate {
         popover.contentSize = NSSize(width: expanded ? 641 : 360, height: 480)
     }
 
+    func popoverDidShow(_ notification: Notification) {
+        guard !stopped, panelKeyMonitor == nil else { return }
+        // 只接收发往当前面板的按键，在焦点控件和输入法处理字符前识别 S。
+        panelKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let handled = MainActor.assumeIsolated {
+                guard let self, self.popover.isShown, let window = self.popover.contentViewController?.view.window,
+                      window.isKeyWindow, (event.window ?? NSApp.keyWindow) === window else { return false }
+                return Self.handlePanelKeyDown(event, markAllRead: self.model.markAllRead)
+            }
+            return handled ? nil : event
+        }
+    }
+
+    static func handlePanelKeyDown(_ event: NSEvent, markAllRead: () -> Void) -> Bool {
+        guard event.type == .keyDown, event.keyCode == UInt16(kVK_ANSI_S),
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift, .function])
+        else { return false }
+        if !event.isARepeat { markAllRead() }
+        return true
+    }
+
+    private func removePanelKeyMonitor() {
+        if let panelKeyMonitor { NSEvent.removeMonitor(panelKeyMonitor) }
+        panelKeyMonitor = nil
+    }
+
     func popoverDidClose(_ notification: Notification) {
+        removePanelKeyMonitor()
         model.selectedMessageID = nil
         resizePanel(expanded: false)
     }
@@ -116,6 +145,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDelegate {
 
     func stop() {
         stopped = true
+        removePanelKeyMonitor()
         shortcuts.stop()
         popover.performClose(nil)
         settingsWindow?.close()

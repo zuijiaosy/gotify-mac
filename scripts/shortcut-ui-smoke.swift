@@ -44,6 +44,15 @@ import SwiftUI
 
     private func settle() async throws { try await Task.sleep(for: .milliseconds(250)) }
 
+    private func waitFor(_ condition: @autoclosure () -> Bool, _ message: String) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        repeat {
+            try await Task.sleep(for: .milliseconds(10))
+            if condition() { return }
+        } while ContinuousClock.now < deadline
+        try check(false, message)
+    }
+
     // A full menu bar can give a new status item a zero-height window. Keep the
     // same button and popover, but give the button a visible anchor in this test.
     private func hostIfMenuBarIsFull(_ item: NSStatusItem) -> NSWindow? {
@@ -57,18 +66,31 @@ import SwiftUI
         return host
     }
 
-    private func pressS(in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) throws {
-        try check(window.isKeyWindow, "Expected keyboard focus in the target window")
+    private func pressKey(in window: NSWindow?, keyCode: Int = kVK_ANSI_S, characters: String = "s",
+                          modifiers: NSEvent.ModifierFlags = [], isRepeat: Bool = false) async throws {
+        guard let window, window.isKeyWindow else {
+            throw NSError(domain: "ShortcutUISmoke", code: 7,
+                          userInfo: [NSLocalizedDescriptionKey: "Keyboard focus left the test window before the key press"])
+        }
+        // Wait for this event pair to pass through the AppKit queue before checking its effects.
+        var released = false
+        let windowNumber = window.windowNumber
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { event in
+            if event.windowNumber == windowNumber && event.keyCode == UInt16(keyCode) { released = true }
+            return event
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
                                                timestamp: ProcessInfo.processInfo.systemUptime,
-                                               windowNumber: window.windowNumber, context: nil,
-                                               characters: "s", charactersIgnoringModifiers: "s",
-                                               isARepeat: false, keyCode: UInt16(kVK_ANSI_S)) else {
+                                               windowNumber: windowNumber, context: nil,
+                                               characters: characters, charactersIgnoringModifiers: characters,
+                                               isARepeat: type == .keyDown && isRepeat, keyCode: UInt16(keyCode)) else {
                 throw NSError(domain: "ShortcutUISmoke", code: 6)
             }
-            NSApp.sendEvent(event)
+            NSApp.postEvent(event, atStart: false)
         }
+        try await waitFor(released, "AppKit did not deliver the test key-up event")
     }
 
     private func checkFlow() async throws {
@@ -92,60 +114,66 @@ import SwiftUI
         let host = hostIfMenuBarIsFull(controller.item)
         defer { host?.orderOut(nil) }
         try check(registrar.active == [.togglePanel: .togglePanel], "Unexpected global hotkey")
+        let panelView = controller.popover.contentViewController!.view
+        func panelHasFocus() -> Bool { controller.popover.isShown && panelView.window?.isKeyWindow == true }
 
         registrar.onPress?(.togglePanel)
-        try await settle()
-        try check(controller.popover.isShown, "Panel did not open")
+        try await waitFor(panelHasFocus(), "Panel did not open with keyboard focus")
         try check(controller.popover.contentSize.width == 360, "Incorrect single-column width")
-        try snapshot(controller.popover.contentViewController!.view, name: "panel-single")
-        let panelWindow = controller.popover.contentViewController!.view.window!
-        try pressS(in: panelWindow, modifiers: .command)
-        try await settle()
-        try check(model.hasUnread, "Command-S unexpectedly marked messages as read")
-        try pressS(in: panelWindow)
-        try await settle()
+        try snapshot(panelView, name: "panel-single")
+        let panelWindow = panelView.window
+        for modifier in [NSEvent.ModifierFlags.command, .control, .option, .shift, .function] {
+            try await pressKey(in: panelWindow, characters: modifier == .shift ? "S" : "s", modifiers: modifier)
+            try check(model.hasUnread, "Modified S unexpectedly marked messages as read")
+        }
+        try await pressKey(in: panelWindow, keyCode: kVK_ANSI_R, characters: "r")
+        try check(model.hasUnread, "Another key unexpectedly marked messages as read")
+        // Keep the physical S key while changing the character delivered by the input source.
+        try await pressKey(in: panelWindow, characters: "ㄋ")
+        try check(!model.hasUnread, "Physical S failed with a non-Latin input source")
+        model.saveConfig(.default)
+        try await pressKey(in: panelWindow, isRepeat: true)
+        try check(model.hasUnread, "Holding S marked new messages as read")
+        try await pressKey(in: panelWindow)
         try check(!model.hasUnread && controller.popover.isShown, "S did not mark all read in the open panel")
         try check(AppConfig.load(from: configURL).lastReadMessageID == 12, "Watermark was not persisted")
-        try snapshot(controller.popover.contentViewController!.view, name: "panel-read")
+        try snapshot(panelView, name: "panel-read")
         model.saveConfig(.default)
         try await scrollToOlderMessages(controller)
         registrar.onPress?(.togglePanel)
-        try await settle()
-        try check(!controller.popover.isShown, "Shortcut did not hide panel")
+        try await waitFor(!controller.popover.isShown, "Shortcut did not hide panel")
         controller.item.button?.performClick(nil)
-        try await settle()
-        try check(controller.popover.isShown, "Mouse did not reopen panel")
+        try await waitFor(panelHasFocus(), "Mouse did not reopen panel with keyboard focus")
         let mouseReopenedList = try messageScrollView(controller)
         try check(abs(distanceFromTop(mouseReopenedList)) < 1, "Mouse reopening did not show the newest message")
         model.selectedMessageID = 12
-        try await settle()
-        try check(controller.popover.contentSize.width == 641, "Incorrect expanded width")
-        try snapshot(controller.popover.contentViewController!.view, name: "panel-expanded")
+        try await waitFor(controller.popover.contentSize.width == 641, "Incorrect expanded width")
+        try snapshot(panelView, name: "panel-expanded")
         try await scrollToOlderMessages(controller)
         try check(model.hasUnread, "Messages were already read before pressing S in the expanded panel")
-        try pressS(in: controller.popover.contentViewController!.view.window!)
-        try await settle()
+        try await pressKey(in: panelView.window)
         try check(!model.hasUnread && model.selectedMessageID == 12, "S failed in the expanded panel")
 
         controller.item.button?.performClick(nil)
-        try await settle()
-        try check(!controller.popover.isShown, "Mouse did not hide panel")
+        try await waitFor(!controller.popover.isShown, "Mouse did not hide panel")
         try check(model.selectedMessageID == nil, "Selection was not reset")
         model.saveConfig(.default)
         registrar.onPress?(.togglePanel)
-        try await settle()
+        try await waitFor(panelHasFocus(), "Shortcut did not reopen panel with keyboard focus")
         try check(controller.popover.contentSize.width == 360, "Reopened panel did not reset its width")
         let shortcutReopenedList = try messageScrollView(controller)
         try check(abs(distanceFromTop(shortcutReopenedList)) < 1, "Shortcut reopening did not show the newest message")
+        try await pressKey(in: panelView.window, characters: "S", modifiers: .capsLock)
+        try check(!model.hasUnread, "S failed with Caps Lock after reopening the panel")
+        model.saveConfig(.default)
         controller.showSettings()
         NSApp.appearance = nil
-        try await settle()
+        try await waitFor(controller.settingsWindow?.isKeyWindow == true, "Settings did not receive keyboard focus")
         try check(!controller.popover.isShown, "Settings did not close panel")
         try check(controller.settingsWindow?.isVisible == true, "Settings window did not open")
         try check(controller.settingsWindow!.toolbar?.items.isEmpty == false, "Settings tabs are missing")
         try snapshot(controller.settingsWindow!.contentView!.superview!, name: "settings-server")
-        try pressS(in: controller.settingsWindow!)
-        try await settle()
+        try await pressKey(in: controller.settingsWindow)
         try check(!controller.popover.isShown && model.hasUnread, "S in settings triggered a panel action")
         try check(AppConfig.load(from: configURL).lastReadMessageID == 0, "S in settings changed the watermark")
 
@@ -195,8 +223,7 @@ import SwiftUI
             : documentView.frame.minY
         clipView.scroll(to: NSPoint(x: clipView.bounds.minX, y: olderOrigin))
         scrollView.reflectScrolledClipView(clipView)
-        try await settle()
-        try check(distanceFromTop(scrollView) > 1, "Message list did not scroll to older messages")
+        try await waitFor(distanceFromTop(scrollView) > 1, "Message list did not scroll to older messages")
     }
 
     private func checkCarbonEvents() throws {

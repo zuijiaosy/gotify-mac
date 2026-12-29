@@ -82,7 +82,6 @@ struct PanelView: View {
                 }
             }
             .buttonStyle(PanelToolbarButtonStyle())
-            .keyboardShortcut("s", modifiers: [])
             .disabled(!model.hasUnread)
             .fixedSize()
             .help("按 s 将全部消息标为已读")
