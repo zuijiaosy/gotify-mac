@@ -26,7 +26,7 @@ import SwiftUI
             do {
                 try await checkFlow()
                 try checkCarbonEvents()
-                print("PASS: native panel, settings, recording and background mark-all-read")
+                print("PASS: native panel, settings, recording and panel-only S shortcut")
                 print("Accessibility permission for physical-key automation: \(AXIsProcessTrusted())")
                 exit(0)
             } catch {
@@ -43,6 +43,33 @@ import SwiftUI
     }
 
     private func settle() async throws { try await Task.sleep(for: .milliseconds(250)) }
+
+    // A full menu bar can give a new status item a zero-height window. Keep the
+    // same button and popover, but give the button a visible anchor in this test.
+    private func hostIfMenuBarIsFull(_ item: NSStatusItem) -> NSWindow? {
+        guard let button = item.button, button.window?.frame.height == 0,
+              let screen = NSScreen.main else { return nil }
+        let frame = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.maxY - 30, width: 40, height: 30)
+        let host = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        host.contentView?.addSubview(button)
+        host.orderFront(nil)
+        print("Menu bar is full. Hosting the status button in a temporary window.")
+        return host
+    }
+
+    private func pressS(in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) throws {
+        try check(window.isKeyWindow, "Expected keyboard focus in the target window")
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                                               timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil,
+                                               characters: "s", charactersIgnoringModifiers: "s",
+                                               isARepeat: false, keyCode: UInt16(kVK_ANSI_S)) else {
+                throw NSError(domain: "ShortcutUISmoke", code: 6)
+            }
+            NSApp.sendEvent(event)
+        }
+    }
 
     private func checkFlow() async throws {
         // The reading panel must stay opaque white even when the app uses dark appearance.
@@ -62,12 +89,25 @@ import SwiftUI
         let controller = MenuBarController(model: model, registrar: registrar)
         defer { controller.stop() }
         try await settle()
+        let host = hostIfMenuBarIsFull(controller.item)
+        defer { host?.orderOut(nil) }
+        try check(registrar.active == [.togglePanel: .togglePanel], "Unexpected global hotkey")
 
         registrar.onPress?(.togglePanel)
         try await settle()
         try check(controller.popover.isShown, "Panel did not open")
         try check(controller.popover.contentSize.width == 360, "Incorrect single-column width")
         try snapshot(controller.popover.contentViewController!.view, name: "panel-single")
+        let panelWindow = controller.popover.contentViewController!.view.window!
+        try pressS(in: panelWindow, modifiers: .command)
+        try await settle()
+        try check(model.hasUnread, "Command-S unexpectedly marked messages as read")
+        try pressS(in: panelWindow)
+        try await settle()
+        try check(!model.hasUnread && controller.popover.isShown, "S did not mark all read in the open panel")
+        try check(AppConfig.load(from: configURL).lastReadMessageID == 12, "Watermark was not persisted")
+        try snapshot(controller.popover.contentViewController!.view, name: "panel-read")
+        model.saveConfig(.default)
         try await scrollToOlderMessages(controller)
         registrar.onPress?(.togglePanel)
         try await settle()
@@ -82,15 +122,16 @@ import SwiftUI
         try check(controller.popover.contentSize.width == 641, "Incorrect expanded width")
         try snapshot(controller.popover.contentViewController!.view, name: "panel-expanded")
         try await scrollToOlderMessages(controller)
+        try check(model.hasUnread, "Messages were already read before pressing S in the expanded panel")
+        try pressS(in: controller.popover.contentViewController!.view.window!)
+        try await settle()
+        try check(!model.hasUnread && model.selectedMessageID == 12, "S failed in the expanded panel")
 
         controller.item.button?.performClick(nil)
         try await settle()
         try check(!controller.popover.isShown, "Mouse did not hide panel")
         try check(model.selectedMessageID == nil, "Selection was not reset")
-        registrar.onPress?(.markAllRead)
-        try check(!model.hasUnread, "Mark-all-read did not clear unread state")
-        try check(!controller.popover.isShown, "Mark-all-read unexpectedly opened panel")
-        try check(AppConfig.load(from: configURL).lastReadMessageID == 12, "Watermark was not persisted")
+        model.saveConfig(.default)
         registrar.onPress?(.togglePanel)
         try await settle()
         try check(controller.popover.contentSize.width == 360, "Reopened panel did not reset its width")
@@ -103,6 +144,10 @@ import SwiftUI
         try check(controller.settingsWindow?.isVisible == true, "Settings window did not open")
         try check(controller.settingsWindow!.toolbar?.items.isEmpty == false, "Settings tabs are missing")
         try snapshot(controller.settingsWindow!.contentView!.superview!, name: "settings-server")
+        try pressS(in: controller.settingsWindow!)
+        try await settle()
+        try check(!controller.popover.isShown && model.hasUnread, "S in settings triggered a panel action")
+        try check(AppConfig.load(from: configURL).lastReadMessageID == 0, "S in settings changed the watermark")
 
         let shortcuts = GlobalShortcuts(registrar: registrar, save: { _ in }, perform: { _ in })
         shortcuts.start(config: .default)
@@ -113,7 +158,7 @@ import SwiftUI
         shortcuts.beginRecording(.togglePanel)
         try check(registrar.active.isEmpty, "Recording did not suspend hotkeys")
         shortcuts.cancelRecording()
-        try check(registrar.active.count == 2, "Cancellation did not restore hotkeys")
+        try check(registrar.active == [.togglePanel: .togglePanel], "Cancellation did not restore the panel hotkey")
         shortcuts.stop()
     }
 

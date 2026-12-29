@@ -4,12 +4,10 @@ import Observation
 
 enum ShortcutAction: UInt32, CaseIterable {
     case togglePanel = 1
-    case markAllRead = 2
 
     var title: String {
         switch self {
         case .togglePanel: "显示/隐藏主界面"
-        case .markAllRead: "全部已读"
         }
     }
 }
@@ -19,7 +17,6 @@ struct KeyboardShortcutBinding: Codable, Equatable {
     let modifiers: UInt32
 
     static let togglePanel = Self(keyCode: UInt32(kVK_ANSI_G), modifiers: UInt32(controlKey | optionKey))
-    static let markAllRead = Self(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(controlKey | optionKey))
     static let allowedModifiers = UInt32(cmdKey | controlKey | optionKey | shiftKey)
 
     var isValid: Bool {
@@ -126,14 +123,12 @@ final class CarbonHotKeyRegistrar: HotKeyRegistering {
 
 enum ShortcutError: LocalizedError {
     case registration(OSStatus)
-    case duplicate
     case invalid
     case saveFailed
 
     var errorDescription: String? {
         switch self {
         case .registration(let status): "快捷键无法注册，可能已被其他应用占用（\(status)）。请更换组合键。"
-        case .duplicate: "两个动作不能使用相同的快捷键。"
         case .invalid: "不支持该按键，请使用包含 Command、Control 或 Option 的组合键。"
         case .saveFailed: "快捷键保存失败，请检查配置目录的写入权限。"
         }
@@ -160,7 +155,6 @@ final class GlobalShortcuts {
     func start(config: AppConfig) {
         bindings = [:]
         bindings[.togglePanel] = config.togglePanelShortcut
-        bindings[.markAllRead] = config.markAllReadShortcut
         resume()
     }
 
@@ -178,12 +172,9 @@ final class GlobalShortcuts {
 
     func update(_ action: ShortcutAction, to binding: KeyboardShortcutBinding?) {
         cancelRecording()
-        if let binding {
-            guard binding.isValid else { errors[action] = ShortcutError.invalid.localizedDescription; return }
-            guard !bindings.contains(where: { $0.key != action && $0.value == binding }) else {
-                errors[action] = ShortcutError.duplicate.localizedDescription
-                return
-            }
+        if let binding, !binding.isValid {
+            errors[action] = ShortcutError.invalid.localizedDescription
+            return
         }
         let previous = bindings[action]
         registrar.unregister(action)

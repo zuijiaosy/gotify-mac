@@ -78,13 +78,14 @@ struct PanelView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "checkmark.circle")
                         .font(.system(size: 11, weight: .medium))
-                    Text("全部已读")
+                    Text("全部已读 [s]")
                 }
             }
             .buttonStyle(PanelToolbarButtonStyle())
+            .keyboardShortcut("s", modifiers: [])
             .disabled(!model.hasUnread)
             .fixedSize()
-            .help("全部标为已读")
+            .help("按 s 将全部消息标为已读")
 
             Menu {
                 Button("设置…") {

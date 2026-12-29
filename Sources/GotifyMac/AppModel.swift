@@ -76,7 +76,6 @@ final class AppModel {
     func saveShortcuts(_ bindings: [ShortcutAction: KeyboardShortcutBinding]) throws {
         var updated = config
         updated.togglePanelShortcut = bindings[.togglePanel]
-        updated.markAllReadShortcut = bindings[.markAllRead]
         try AppConfig.save(updated, to: configURL)
         config = updated
     }

@@ -1,3 +1,4 @@
+import Carbon
 import Foundation
 import Testing
 @testable import GotifyMac
@@ -20,19 +21,16 @@ final class FakeHotKeyRegistrar: HotKeyRegistering {
 }
 
 @Suite struct ShortcutConfigTests {
-    @Test func missingFieldsUseDefaults() throws {
+    @Test func missingShortcutUsesDefault() throws {
         let config = try JSONDecoder().decode(AppConfig.self, from: Data("{}".utf8))
         #expect(config.togglePanelShortcut == .togglePanel)
-        #expect(config.markAllReadShortcut == .markAllRead)
     }
 
-    @Test func clearedBindingsStayCleared() throws {
+    @Test func clearedShortcutStaysCleared() throws {
         var config = AppConfig.default
         config.togglePanelShortcut = nil
-        config.markAllReadShortcut = nil
         let loaded = try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(config))
         #expect(loaded.togglePanelShortcut == nil)
-        #expect(loaded.markAllReadShortcut == nil)
     }
 
     @Test func malformedBindingDoesNotDiscardOtherConfig() throws {
@@ -40,7 +38,6 @@ final class FakeHotKeyRegistrar: HotKeyRegistering {
         let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
         #expect(config.serverURL == "https://example.test")
         #expect(config.togglePanelShortcut == nil)
-        #expect(config.markAllReadShortcut == .markAllRead)
     }
 
     @Test func validationRejectsBareAndUnsupportedKeys() {
@@ -54,25 +51,40 @@ final class FakeHotKeyRegistrar: HotKeyRegistering {
 @MainActor @Suite struct GlobalShortcutsTests {
     private let custom = KeyboardShortcutBinding(keyCode: 0, modifiers: KeyboardShortcutBinding.togglePanel.modifiers)
 
-    @Test func startsBothBindingsAndDispatchesActions() {
+    @Test func onlyRegistersAndDispatchesPanelToggle() {
         let registrar = FakeHotKeyRegistrar()
         var actions: [ShortcutAction] = []
         let shortcuts = GlobalShortcuts(registrar: registrar, save: { _ in }, perform: { actions.append($0) })
         shortcuts.start(config: .default)
-        #expect(registrar.active.count == 2)
+        #expect(registrar.active == [.togglePanel: .togglePanel])
         registrar.onPress?(.togglePanel)
-        registrar.onPress?(.markAllRead)
-        #expect(actions == [.togglePanel, .markAllRead])
+        #expect(actions == [.togglePanel])
         shortcuts.stop()
         #expect(registrar.active.isEmpty)
     }
 
-    @Test func duplicateIsRejectedWithoutSaving() {
+    @Test(arguments: [kVK_ANSI_R, kVK_ANSI_S])
+    func legacyMarkAllReadShortcutIsIgnoredAndNotSavedAgain(keyCode: Int) throws {
+        let json = """
+        {"togglePanelShortcut":{"keyCode":\(custom.keyCode),"modifiers":\(custom.modifiers)},
+         "markAllReadShortcut":{"keyCode":\(keyCode),"modifiers":\(custom.modifiers)},"lastReadMessageID":42}
+        """
+        let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        let registrar = FakeHotKeyRegistrar()
+        let shortcuts = GlobalShortcuts(registrar: registrar, save: { _ in }, perform: { _ in })
+        shortcuts.start(config: config)
+        #expect(registrar.active == [.togglePanel: custom])
+        #expect(config.lastReadMessageID == 42)
+        let encoded = try JSONEncoder().encode(config)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("markAllReadShortcut"))
+    }
+
+    @Test func bareSIsRejectedAsGlobalShortcutWithoutSaving() {
         let registrar = FakeHotKeyRegistrar()
         var saves = 0
         let shortcuts = GlobalShortcuts(registrar: registrar, save: { _ in saves += 1 }, perform: { _ in })
         shortcuts.start(config: .default)
-        shortcuts.update(.togglePanel, to: .markAllRead)
+        shortcuts.update(.togglePanel, to: KeyboardShortcutBinding(keyCode: UInt32(kVK_ANSI_S), modifiers: 0))
         #expect(saves == 0)
         #expect(registrar.active[.togglePanel] == .togglePanel)
         #expect(shortcuts.errors[.togglePanel] != nil)
@@ -87,8 +99,7 @@ final class FakeHotKeyRegistrar: HotKeyRegistering {
         shortcuts.update(.togglePanel, to: custom)
         #expect(saves == 0)
         #expect(shortcuts.bindings[.togglePanel] == .togglePanel)
-        #expect(registrar.active[.togglePanel] == .togglePanel)
-        #expect(registrar.active[.markAllRead] == .markAllRead)
+        #expect(registrar.active == [.togglePanel: .togglePanel])
     }
 
     @Test func saveFailureRestoresPreviousBinding() {
@@ -111,18 +122,16 @@ final class FakeHotKeyRegistrar: HotKeyRegistering {
         #expect(registrar.active[.togglePanel] == custom)
         shortcuts.update(.togglePanel, to: nil)
         #expect(saved[.togglePanel] == nil)
-        #expect(registrar.active[.togglePanel] == nil)
-        #expect(registrar.active[.markAllRead] == .markAllRead)
+        #expect(registrar.active.isEmpty)
     }
 
-    @Test func startupFailureOnlyDisablesAffectedAction() {
+    @Test func startupFailureReportsUnavailablePanelShortcut() {
         let registrar = FakeHotKeyRegistrar()
         registrar.rejected = .togglePanel
         let shortcuts = GlobalShortcuts(registrar: registrar, save: { _ in }, perform: { _ in })
         shortcuts.start(config: .default)
-        #expect(registrar.active[.togglePanel] == nil)
+        #expect(registrar.active.isEmpty)
         #expect(shortcuts.errors[.togglePanel] != nil)
-        #expect(registrar.active[.markAllRead] == .markAllRead)
     }
 
     @Test func emptyStoreDoesNotResetPersistedReadWatermark() {
@@ -159,7 +168,6 @@ final class FakeHotKeyRegistrar: HotKeyRegistering {
         #expect(loaded.serverURL == config.serverURL)
         #expect(loaded.lastReadMessageID == 42)
         #expect(loaded.togglePanelShortcut == custom)
-        #expect(loaded.markAllReadShortcut == nil)
         #expect(model.isRefreshing == false)
     }
 }

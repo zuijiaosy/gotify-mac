@@ -58,7 +58,7 @@ struct GeneralSettingsTab: View {
             } header: {
                 Text("全局快捷键")
             } footer: {
-                Text("点击录入含 ⌘、⌃ 或 ⌥ 的组合键，按 Esc 取消；仅在应用运行时生效。")
+                Text("点击录入含 ⌘、⌃ 或 ⌥ 的组合键，按 Esc 取消。\n仅在消息面板打开时，按 s 可将全部消息标为已读。")
             }
 
             Section {

@@ -17,12 +17,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDelegate {
         super.init()
         shortcuts = GlobalShortcuts(registrar: registrar, save: { [model] bindings in
             try model.saveShortcuts(bindings)
-        }, perform: { [weak self] action in
-            guard let self else { return }
-            switch action {
-            case .togglePanel: self.togglePanel()
-            case .markAllRead: self.model.markAllRead()
-            }
+        }, perform: { [weak self] _ in
+            self?.togglePanel()
         })
         item.button?.target = self
         item.button?.action = #selector(togglePanel)

@@ -1,6 +1,6 @@
 # Decisions
 
-Updated: 2026-09-05
+Updated: 2026-12-29
 
 本文件记录已经接受的长期决策。每项决策保留状态和原因；如果以后改变方向，新增替代决策并将旧决策标为 `Superseded`，不要删除历史。
 
@@ -290,7 +290,7 @@ DMG 打包逻辑放在 `scripts/make-dmg.sh` 而不是写进 workflow，本地�
 
 ## ADR-015：两个原生全局快捷键与统一菜单栏面板控制
 
-- Status: Accepted
+- Status: Partially superseded by ADR-017（仅替代「全部已读」全局快捷键）
 - Date: 2026-09-05
 
 ### Decision
@@ -337,3 +337,21 @@ macOS 26/27 实测全程排查：
 - 没有"通知中心"里的通知记录（osascript 不写入 UNUserNotificationCenter 数据库）。
 - 若 Apple 在未来 macOS 限制 osascript 跨进程通知，需重新评估（届时 ad-hoc 通知授权可能也已放开）。
 - 对其他用户（证书签名或无拒绝记录者）：osascript 同样可用，行为一致。
+
+## ADR-017：「全部已读」仅在消息面板内响应单键 S
+
+- Status: Accepted
+- Date: 2026-12-29
+
+### Decision
+
+将无修饰键的 `S` 直接绑定到面板的「全部已读」按钮。Carbon 仅注册显示/隐藏面板的可配置快捷键。
+
+### Rationale
+
+用户希望在查看消息时一键全部已读，并避免关闭面板后误触。SwiftUI 按钮快捷键可以复用点击动作与禁用条件，无需监听其他窗口的键盘输入。
+
+### Consequences
+
+- 单栏和双栏均可按 `S`，无未读时按钮与快捷键一同禁用，已读水位线仍按 ADR-011 处理。
+- 移除「全部已读」全局快捷键的录入入口。旧配置的 `markAllReadShortcut` 不再注册，下次保存时省略该字段，保留显示/隐藏面板的自定义绑定。
